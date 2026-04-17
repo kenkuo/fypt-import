@@ -20,8 +20,7 @@
   },
   "homepage": "https://github.com/JeremyJohnston81/fypt-import#readme",
   "dependencies": {
-    "dotenv": "^16.0.2",
-    "g": "^2.0.1"
+    "dotenv": "^16.0.2"
   },
   "type": "module"
 }

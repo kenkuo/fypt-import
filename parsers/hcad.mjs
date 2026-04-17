@@ -1,17 +1,11 @@
 import fs from "fs";
-import { get } from "http";
 import readline from "node:readline/promises";
-//import { dataApi } from '../handlers/mongodb.mjs'
 
 const filePath = "./files";
 let hcadMap = new Map();
 
 export async function loadHCAD() {
-  const recordsSplit = process.env.RECORDS_SPLIT;
-
-  const outputFile = "output-HCAD";
-  // if (fs.existsSync(`${filePath}/${outputFile}`))
-  //     fs.unlinkSync(`${filePath}/${outputFile}`)
+  const recordsSplit = parseInt(process.env.RECORDS_SPLIT, 10) || 500000;
 
   await getRealAcct();
   await getOwners();
@@ -21,7 +15,15 @@ export async function loadHCAD() {
   await getTaxRates();
 
   let i = 0;
-  let outputArr = [];
+  let stmts = [];
+
+  // Write schema first
+  const schemaHeader = `-- FYPT D1 Import
+-- Generated: ${new Date().toISOString()}
+-- Run with: wrangler d1 execute fypt-db --file=<filename>
+
+`;
+
   for (let account of hcadMap.values()) {
     if (account.structureType != "R") {
       hcadMap.delete(account);
@@ -30,26 +32,46 @@ export async function loadHCAD() {
 
     i++;
     process.stdout.write("Processing Output File " + i + " lines...\r");
-    outputArr.push(account);
+    stmts.push(toInsertSQL(account));
+
     if (i == 50) {
       fs.writeFileSync(
-        `${filePath}/${outputFile}-${i}.json`,
-        JSON.stringify(outputArr)
+        `${filePath}/output-HCAD-${i}.sql`,
+        schemaHeader + stmts.join("\n")
       );
     }
     if (i % recordsSplit == 0) {
       fs.writeFileSync(
-        `${filePath}/${outputFile}-${i}.json`,
-        JSON.stringify(outputArr)
+        `${filePath}/output-HCAD-${i}.sql`,
+        schemaHeader + stmts.join("\n")
       );
-      outputArr = [];
+      stmts = [];
     }
   }
 
   fs.writeFileSync(
-    `${filePath}/${outputFile}-${i}.json`,
-    JSON.stringify(outputArr)
+    `${filePath}/output-HCAD-${i}.sql`,
+    schemaHeader + stmts.join("\n")
   );
+
+  // Write lastUpdated
+  const today = new Date().toISOString().split("T")[0];
+  fs.writeFileSync(
+    `${filePath}/output-lastUpdated.sql`,
+    `INSERT OR REPLACE INTO lastUpdated (id, date) VALUES (1, '${today}');\n`
+  );
+
+  console.log(`\nDone! Processed ${i} residential records.`);
+  console.log(`SQL files written to ${filePath}/`);
+}
+
+function escapeSQL(str) {
+  if (str == null) return "";
+  return String(str).replace(/'/g, "''");
+}
+
+function toInsertSQL(acct) {
+  return `INSERT OR REPLACE INTO hcad (account, owner, streetNum, addr1, addr2, addr3, hoodCode, sqFt, landValue, imprvVal, imprvValNoXf, xFeatures, marketValue, priceSqFt, accrDepPct, yrUpdated, structureType, cadAdj, cadDesc, cduAdj, cduDesc, grdAdj, grdDesc, taxRate) VALUES ('${escapeSQL(acct.account)}', '${escapeSQL(acct.owner)}', ${acct.streetNum}, '${escapeSQL(acct.addr1)}', '${escapeSQL(acct.addr2)}', '${escapeSQL(acct.addr3)}', ${acct.hoodCode}, ${acct.sqFt}, ${acct.landValue}, ${acct.imprvVal}, ${acct.imprvValNoXf}, ${acct.xFeatures}, ${acct.marketValue}, ${acct.priceSqFt}, ${acct.accrDepPct}, '${escapeSQL(acct.yrUpdated)}', '${escapeSQL(acct.structureType)}', ${acct.cadAdj}, '${escapeSQL(acct.cadDesc)}', ${acct.cduAdj}, '${escapeSQL(acct.cduDesc)}', ${acct.grdAdj}, '${escapeSQL(acct.grdDesc)}', ${acct.taxRate});`;
 }
 
 function getFile(fileName) {
@@ -205,13 +227,11 @@ async function getTaxRates() {
   console.log("Getting Taxes, ugh...");
   let taxDistMap = new Map();
 
-  //const fileTaxDistricts = getFile("jur_tax_dist_percent_rate.txt");
   const fileTaxDistricts = getFile("jur_tax_dist_exempt_value_rate.txt");
   for await (const row of fileTaxDistricts) {
     const columns = row.split("\t");
 
     const taxDist = columns[1].trim();
-    //const taxRate = parseFloat(columns[3]) || 0;
     const taxRate = .0218;
 
     if (taxDist == "tax_dist") continue;

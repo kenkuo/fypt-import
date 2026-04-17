@@ -1,13 +1,13 @@
 # FYPT-Importer
 
-This process takes the raw data from HCAD and creates JSON files that are ready to be imported into MongoDB
+This process takes the raw data from HCAD and creates SQL files ready to be imported into Cloudflare D1 (SQLite).
 
 Files needed from https://hcad.org/pdata/pdata-property-downloads.html
 
 - building_res.txt
 - extra_features_detail1.txt
 - extra_features_detail2.txt
-- jur_tax_dist_percent_rate.txt
+- jur_tax_dist_exempt_value_rate.txt
 - jur_value.txt
 - owner.txt
 - real_acct.txt
@@ -17,33 +17,47 @@ Files needed from https://hcad.org/pdata/pdata-property-downloads.html
 ## Prerequisites
 
 - Make sure you have installed the LTS version of Node (nvm install --lts / nvm use --lts)
+- Install [Wrangler CLI](https://developers.cloudflare.com/workers/wrangler/install-and-update/) (`npm i -g wrangler`)
 
 ## ENV Variables Required (.env file)
 
-- MONGODB_API_KEY = "`<string>`"
-- MONGODB_API_ID = "`<string>`"
-- MONGODB_DATA_SOURCE = "`<string>`"
-- MONGODB_DATABASE = "`<string>`"
-- RECORDS_SPLIT = `<int>`
+- RECORDS_SPLIT = `<int>` (batch size for output files, default 500000)
 
-## Step 1
+## Step 1 — Generate SQL files
 
-If there are any output-HCAD-XXXX files in the /files directory, delete them.
+Place the HCAD source files listed above into the `./files/` directory.
 
-Run node index.js to create the output JSON files.
+If there are any existing `output-HCAD-*.sql` files in `/files`, delete them first.
 
-You can edit the `recordsSplit` variable in index.js to create records in batches of `recordsSplit` (value over 500k seems to run out of memory)
+```bash
+node index.js
+```
 
-The file `output-HCAD-50.json` is just a test file of the first 50 records. These records will also exist in your first real output file so you don't need to import this file in Step 2.
+This generates:
+- `output-HCAD-50.sql` — test file with first 50 records
+- `output-HCAD-XXXXXX.sql` — batched SQL files
+- `output-lastUpdated.sql` — sets the last-updated timestamp
 
-## Step 2
+## Step 2 — Initialize the D1 database
 
-Before loading to Mongo, remove all existing documents. Make sure you don't remove the collection or indexes!
+From the `fypt-api` directory:
 
-Preferably, use MongoDB Compass - MongoSH...\
-`use fypt`\
-`db.hcad.deleteMany({})`
+```bash
+# Create the D1 database (first time only)
+npm run db:create
 
-Import the JSON files (from the /files directory) using `mongoimport`
+# Apply the schema
+npm run db:schema
+```
 
-mongoimport --uri "mongodb+srv://fypt_admin:<password>@fypt.tqlpegl.mongodb.net/fypt" --collection hcad --file `output-HCAD-500000.json` --jsonArray
+Update `wrangler.toml` with the `database_id` returned by `db:create`.
+
+## Step 3 — Import data into D1
+
+```bash
+# Import each SQL file
+wrangler d1 execute fypt-db --file=../fypt-import/files/output-HCAD-500000.sql
+wrangler d1 execute fypt-db --file=../fypt-import/files/output-lastUpdated.sql
+```
+
+For local development, add `--local` to run against the local D1 database.
